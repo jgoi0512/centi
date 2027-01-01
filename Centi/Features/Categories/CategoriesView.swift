@@ -3,350 +3,314 @@
 //  Centi
 //
 //  Created by Justin Goi on 13/1/2026.
+//
 
-import SwiftUI
+import Charts
 import SwiftData
+import SwiftUI
 
 struct CategoriesView: View {
-    @Environment(\.modelContext) private var modelContext
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var categories: [Category]
     @Query private var transactions: [Transactions]
     @StateObject private var currencyManager = CurrencyManager.shared
-    @State private var selectedTimeRange: TimeRange = .all
+    @State private var selectedTimeRange: TimeRange = .month
     @State private var currentDate = Date()
-    
+    @State private var selectedCurrency: String?
+
     enum TimeRange: String, CaseIterable {
         case day = "Day"
         case week = "Week"
         case month = "Month"
         case year = "Year"
         case all = "All"
+
+        var component: Calendar.Component? {
+            switch self {
+            case .day: .day
+            case .week: .weekOfYear
+            case .month: .month
+            case .year: .year
+            case .all: nil
+            }
+        }
     }
-    
+
+    struct CategoryData: Identifiable {
+        var id: String { category?.id.uuidString ?? "history:\(name)" }
+        let name: String
+        let category: Category?
+        let transactions: [Transactions]
+        let netAmount: Double
+        let chartAmount: Double
+
+        var title: String { name.isEmpty ? String(localized: "Uncategorized") : name }
+        var activeCategory: Category? { category?.archivedAt == nil ? category : nil }
+        var color: Color { category.map { Color($0.color) } ?? .secondary }
+    }
+
     var body: some View {
+        let byCurrency = Dictionary(grouping: transactionsInPeriod, by: transactionCurrency)
+        let currencies = byCurrency.keys.sorted()
+        let currency = activeCurrency(from: currencies)
+        let periodTransactions = byCurrency[currency, default: []]
+        let categoryData = breakdown(for: periodTransactions)
+        let chartData = categoryData.filter { $0.chartAmount > 0 && $0.chartAmount.isFinite }
+        let income = periodTransactions.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
+        let expenses = periodTransactions.filter { $0.type == .expense }.reduce(0) { $0 + $1.amount }
+
         NavigationStack {
-            VStack(spacing: 0) {
-                // Time Filter Picker
-                VStack(spacing: 12) {
-                    Picker("Time Range", selection: $selectedTimeRange) {
-                        ForEach(TimeRange.allCases, id: \.self) { range in
-                            Text(range.rawValue).tag(range)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal)
-                    
-                    // Date Navigation
-                    HStack {
-                        Button(action: moveDateBackward) {
-                            Image(systemName: "chevron.left")
-                                .padding(10)
-                        }
-                        .disabled(selectedTimeRange == .all)
-                        
-                        Spacer()
-                        
-                        Text(formattedDateRange)
-                            .font(.headline)
-                            .id(formattedDateRange)
-                            .transition(.opacity)
-                            .animation(.easeInOut, value: formattedDateRange)
-                        
-                        Spacer()
-                        
-                        Button(action: moveDateForward) {
-                            Image(systemName: "chevron.right")
-                                .padding(10)
-                        }
-                        .disabled(isCurrentDateInFuture || selectedTimeRange == .all)
-                    }
-                    .padding(.horizontal)
-                }
-                .padding(.vertical)
-                .background(Color(.systemBackground))
-                
-                // Summary Cards
-                HStack(spacing: 15) {
-                    SummaryCard(
-                        title: "Income",
-                        amount: totalIncome,
-                        color: .green,
-                        currencyManager: currencyManager
-                    )
-                    
-                    SummaryCard(
-                        title: "Expenses",
-                        amount: totalExpense,
-                        color: .red,
-                        currencyManager: currencyManager
-                    )
-                }
-                .padding(.horizontal)
-                .padding(.bottom)
-                
-                // Categories List
-                List {
-                    ForEach(categoriesWithTransactions) { data in
-                        NavigationLink(destination: CategoryDetailView(
-                            category: data.category,
-                            transactions: data.transactions,
-                            dateRangeTitle: formattedDateRange
+            List {
+                Section {
+                    timeControls
+                        .listRowSeparator(.hidden)
+
+                    if currencies.count > 1 {
+                        Picker("Currency", selection: Binding(
+                            get: { currency },
+                            set: { selectedCurrency = $0 }
                         )) {
-                            HStack {
-                                Image(systemName: data.category.icon)
-                                    .font(.title3)
-                                    .foregroundColor(Color(data.category.color))
-                                    .frame(width: 36, height: 36)
-                                    .background(
-                                        Circle()
-                                            .fill(Color(data.category.color).opacity(0.1))
-                                    )
-                                
-                                VStack(alignment: .leading) {
-                                    Text(data.category.name)
-                                        .font(.headline)
-                                }
-                                
-                                Spacer()
-                                
-                                VStack(alignment: .trailing) {
-                                    Text(currencyManager.formatAmount(data.total))
-                                        .fontWeight(.semibold)
-                                        .foregroundColor(data.total < 0 ? .red : (data.total > 0 ? .green : .primary))
-                                        // Numeric transition for list items
-                                        .contentTransition(.numericText(value: data.total))
-                                        .animation(.easeInOut, value: data.total)
-                                    
-                                    Text("\(data.transactions.count) trans.")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
+                            ForEach(currencies, id: \.self) { code in
+                                Text(code).tag(code)
                             }
                         }
                     }
+
+                    CategoryBreakdownChart(data: chartData, currency: currency)
+                        .listRowSeparator(.hidden)
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            summaryCard("Income", amount: income, currency: currency, color: .green)
+                            summaryCard("Expenses", amount: expenses, currency: currency, color: .red)
+                        }
+                        VStack(spacing: 8) {
+                            summaryCard("Income", amount: income, currency: currency, color: .green)
+                            summaryCard("Expenses", amount: expenses, currency: currency, color: .red)
+                        }
+                    }
                 }
-                .listStyle(.inset)
+
+                Section("Categories") {
+                    ForEach(categoryData) { data in
+                        NavigationLink {
+                            CategoryDetailView(
+                                name: data.title,
+                                category: data.activeCategory,
+                                transactions: data.transactions
+                            )
+                        } label: {
+                            categoryRow(data, currency: currency)
+                        }
+                    }
+                }
             }
+            .listStyle(.insetGrouped)
             .navigationTitle("Categories")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Today") {
-                        currentDate = Date()
-                    }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Today") { currentDate = Date() }
+                        .disabled(calendar.isDateInToday(currentDate) || selectedTimeRange == .all)
+                }
+            }
+        }
+    }
+
+    private var timeControls: some View {
+        VStack(spacing: 8) {
+            if dynamicTypeSize.isAccessibilitySize {
+                timeRangePicker.pickerStyle(.menu)
+            } else {
+                timeRangePicker.pickerStyle(.segmented)
+            }
+
+            HStack {
+                Button(action: { moveDate(by: -1) }) {
+                    Label("Previous Period", systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(selectedTimeRange == .all)
+
+                Text(formattedDateRange)
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+
+                Button(action: { moveDate(by: 1) }) {
+                    Label("Next Period", systemImage: "chevron.forward")
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(dateInterval.map { $0.end > Date() } ?? true)
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    private var timeRangePicker: some View {
+        Picker("Time Range", selection: $selectedTimeRange) {
+            ForEach(TimeRange.allCases, id: \.self) { range in
+                Text(range.rawValue).tag(range)
+            }
+        }
+    }
+
+    private func categoryRow(_ data: CategoryData, currency: String) -> some View {
+        HStack {
+            Label {
+                Text(data.title)
+                    .font(.headline)
+            } icon: {
+                Image(systemName: data.category?.icon ?? "tag")
+                    .foregroundStyle(data.color)
+                    .frame(width: 36, height: 36)
+                    .background(data.color.opacity(0.1), in: .circle)
+            }
+
+            Spacer()
+
+            VStack(alignment: .trailing) {
+                Text(data.netAmount, format: .currency(code: currency))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(data.netAmount < 0 ? Color.red : (data.netAmount > 0 ? .green : .primary))
+                    .contentTransition(.numericText(value: data.netAmount))
+                    .animation(.easeInOut, value: data.netAmount)
+
+                Text("\(data.transactions.count) transactions")
                     .font(.caption)
-                    .disabled(Calendar.current.isDateInToday(currentDate) || selectedTimeRange == .all)
-                }
-            }
-            .onAppear {
-                createDefaultCategoriesIfNeeded()
+                    .foregroundStyle(.secondary)
             }
         }
     }
-    
-    // MARK: - Logic Helpers
-    
-    struct CategoryData: Identifiable {
-        var id: UUID { category.id }
-        let category: Category
-        let transactions: [Transactions]
-        let total: Double
-    }
-    
-    private var filteredTransactions: [Transactions] {
-        if selectedTimeRange == .all {
-            return transactions
+
+    private func summaryCard(_ title: LocalizedStringKey, amount: Double, currency: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Text(amount, format: .currency(code: currency))
+                .font(.headline)
+                .foregroundStyle(color)
+                .contentTransition(.numericText(value: amount))
+                .animation(.easeInOut, value: amount)
         }
-        
-        _ = Calendar.current
-        let interval = dateInterval(for: selectedTimeRange, date: currentDate)
-        
-        return transactions.filter { transaction in
-            transaction.date >= interval.start && transaction.date < interval.end
-        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 12))
     }
-    
-    private var categoriesWithTransactions: [CategoryData] {
-        let relevantTransactions = filteredTransactions
-        
-        // Group transactions by category name
-        let grouped = Dictionary(grouping: relevantTransactions) { $0.category }
-        
-        // Map to CategoryData
-        let data = categories.map { category in
-            let catTransactions = grouped[category.name] ?? []
-            
-            // Calculate total impact (Income positive, Expense negative)
-            let total = catTransactions.reduce(0.0) { result, transaction in
+
+    private func transactionCurrency(_ transaction: Transactions) -> String {
+        transaction.account?.currency ?? currencyManager.defaultCurrency
+    }
+
+    private func activeCurrency(from currencies: [String]) -> String {
+        if let selectedCurrency, currencies.contains(selectedCurrency) { return selectedCurrency }
+        let defaultCurrency = currencyManager.defaultCurrency
+        if currencies.contains(defaultCurrency) { return defaultCurrency }
+        return currencies.first ?? defaultCurrency
+    }
+
+    private var transactionsInPeriod: [Transactions] {
+        guard let dateInterval else { return transactions }
+        return transactions.filter { $0.date >= dateInterval.start && $0.date < dateInterval.end }
+    }
+
+    private func breakdown(for transactions: [Transactions]) -> [CategoryData] {
+        let groupedTransactions = Dictionary(grouping: transactions, by: \.category)
+        let catalog = Dictionary(categories.map { ($0.name, $0) }) { existing, incoming in
+            existing.archivedAt == nil ? existing : incoming
+        }
+        let activeNames = categories.filter { $0.archivedAt == nil }.map(\.name)
+
+        return Set(activeNames).union(groupedTransactions.keys).map { name in
+            let entries = groupedTransactions[name, default: []]
+            var netAmount = 0.0
+            var chartAmount = 0.0
+            for transaction in entries where transaction.amount.isFinite {
+                chartAmount += abs(transaction.amount)
                 switch transaction.type {
-                case .income:
-                    return result + transaction.amount
-                case .expense:
-                    return result - transaction.amount
-                case .transfer:
-                    return result // Transfers don't affect net category summary usually
+                case .income: netAmount += transaction.amount
+                case .expense: netAmount -= transaction.amount
+                case .transfer: break
                 }
             }
-            
-            return CategoryData(category: category, transactions: catTransactions, total: total)
-        }
-        
-        // Sort by activity (absolute total value)
-        return data.sorted { abs($0.total) > abs($1.total) }
-    }
-    
-    private var totalIncome: Double {
-        filteredTransactions
-            .filter { $0.type == .income }
-            .reduce(0) { $0 + $1.amount }
-    }
-    
-    private var totalExpense: Double {
-        filteredTransactions
-            .filter { $0.type == .expense }
-            .reduce(0) { $0 + $1.amount }
-    }
-    
-    private func createDefaultCategoriesIfNeeded() {
-        guard categories.isEmpty else { return }
-        
-        let defaultCategories = [
-            Category(name: "Food & Dining", icon: "fork.knife", color: "appOrange", isDefault: true),
-            Category(name: "Shopping", icon: "bag", color: "appPurple", isDefault: true),
-            Category(name: "Transportation", icon: "car", color: "appBlue", isDefault: true),
-            Category(name: "Bills & Utilities", icon: "house", color: "appRed", isDefault: true),
-            Category(name: "Entertainment", icon: "gamecontroller", color: "appGreen", isDefault: true),
-            Category(name: "Health & Fitness", icon: "heart", color: "appPink", isDefault: true),
-            Category(name: "Travel", icon: "airplane", color: "appIndigo", isDefault: true),
-            Category(name: "Education", icon: "book", color: "appYellow", isDefault: true),
-            Category(name: "Personal Care", icon: "scissors", color: "appTeal", isDefault: true),
-            Category(name: "Other", icon: "tag", color: "appGray", isDefault: true)
-        ]
-        
-        for category in defaultCategories {
-            modelContext.insert(category)
-        }
-        
-        do {
-            try modelContext.save()
-        } catch {
-            print("Error creating default categories: \(error)")
+
+            return CategoryData(
+                name: name,
+                category: catalog[name],
+                transactions: entries,
+                netAmount: netAmount,
+                chartAmount: chartAmount
+            )
+        }.sorted {
+            if abs($0.netAmount) != abs($1.netAmount) { return abs($0.netAmount) > abs($1.netAmount) }
+            return $0.title.localizedStandardCompare($1.title) == .orderedAscending
         }
     }
-    
-    // MARK: - Date Logic
-    
-    private func dateInterval(for range: TimeRange, date: Date) -> DateInterval {
-        let calendar = Calendar.current
-        
-        switch range {
-        case .day:
-            return calendar.dateInterval(of: .day, for: date)!
-        case .week:
-            return calendar.dateInterval(of: .weekOfYear, for: date)!
-        case .month:
-            return calendar.dateInterval(of: .month, for: date)!
-        case .year:
-            return calendar.dateInterval(of: .year, for: date)!
-        case .all:
-            return DateInterval(start: .distantPast, end: .distantFuture)
-        }
+
+    private var dateInterval: DateInterval? {
+        guard let component = selectedTimeRange.component else { return nil }
+        return calendar.dateInterval(of: component, for: currentDate)
     }
-    
-    private func moveDateBackward() {
-        if selectedTimeRange == .all { return }
-        
-        let calendar = Calendar.current
-        switch selectedTimeRange {
-        case .day:
-            currentDate = calendar.date(byAdding: .day, value: -1, to: currentDate) ?? currentDate
-        case .week:
-            currentDate = calendar.date(byAdding: .weekOfYear, value: -1, to: currentDate) ?? currentDate
-        case .month:
-            currentDate = calendar.date(byAdding: .month, value: -1, to: currentDate) ?? currentDate
-        case .year:
-            currentDate = calendar.date(byAdding: .year, value: -1, to: currentDate) ?? currentDate
-        case .all:
-            break
-        }
+
+    private func moveDate(by step: Int) {
+        guard let component = selectedTimeRange.component, let dateInterval else { return }
+        currentDate = calendar.date(byAdding: component, value: step, to: dateInterval.start) ?? currentDate
     }
-    
-    private func moveDateForward() {
-        if selectedTimeRange == .all { return }
-        
-        let calendar = Calendar.current
-        switch selectedTimeRange {
-        case .day:
-            currentDate = calendar.date(byAdding: .day, value: 1, to: currentDate) ?? currentDate
-        case .week:
-            currentDate = calendar.date(byAdding: .weekOfYear, value: 1, to: currentDate) ?? currentDate
-        case .month:
-            currentDate = calendar.date(byAdding: .month, value: 1, to: currentDate) ?? currentDate
-        case .year:
-            currentDate = calendar.date(byAdding: .year, value: 1, to: currentDate) ?? currentDate
-        case .all:
-            break
-        }
-    }
-    
-    private var isCurrentDateInFuture: Bool {
-        if selectedTimeRange == .all { return false }
-        
-        _ = Calendar.current
-        let today = Date()
-        let interval = dateInterval(for: selectedTimeRange, date: currentDate)
-        return interval.end > today
-    }
-    
+
     private var formattedDateRange: String {
-        let formatter = DateFormatter()
-        
         switch selectedTimeRange {
         case .day:
-            if Calendar.current.isDateInToday(currentDate) { return "Today" }
-            formatter.dateStyle = .medium
-            return formatter.string(from: currentDate)
+            return calendar.isDateInToday(currentDate) ? String(localized: "Today") : currentDate.formatted(date: .abbreviated, time: .omitted)
         case .week:
-            let interval = dateInterval(for: .week, date: currentDate)
-            formatter.dateFormat = "MMM d"
-            let start = formatter.string(from: interval.start)
-            let end = formatter.string(from: interval.end.addingTimeInterval(-1))
-            return "\(start) - \(end)"
+            guard let dateInterval else { return "" }
+            let lastDay = dateInterval.end.addingTimeInterval(-1)
+            return (dateInterval.start..<lastDay).formatted(.interval.month(.abbreviated).day())
         case .month:
-            formatter.dateFormat = "MMMM yyyy"
-            return formatter.string(from: currentDate)
+            return currentDate.formatted(.dateTime.month(.wide).year())
         case .year:
-            formatter.dateFormat = "yyyy"
-            return formatter.string(from: currentDate)
+            return currentDate.formatted(.dateTime.year())
         case .all:
-            return "All Time"
+            return String(localized: "All Time")
         }
     }
 }
 
-// Helper View for Summaries
-struct SummaryCard: View {
-    let title: String
-    let amount: Double
-    let color: Color
-    let currencyManager: CurrencyManager
-    
+private struct CategoryBreakdownChart: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let data: [CategoriesView.CategoryData]
+    let currency: String
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.caption)
-                .foregroundColor(.secondary)
-            
-            Text(currencyManager.formatAmount(amount))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Category Breakdown")
                 .font(.headline)
-                .foregroundColor(color)
-                .contentTransition(.numericText(value: amount))
-                .animation(.easeInOut, value: amount)
+                .accessibilityAddTraits(.isHeader)
+
+            if data.isEmpty {
+                Text("No category activity for this period.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Chart(data) { category in
+                    SectorMark(angle: .value("Transaction Volume", category.chartAmount))
+                        .foregroundStyle(by: .value("Category", category.title))
+                        .accessibilityLabel(category.title)
+                        .accessibilityValue(category.chartAmount.formatted(.currency(code: currency)))
+                }
+                .chartLegend(
+                    position: horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize ? .trailing : .bottom,
+                    alignment: .center
+                )
+                .frame(minHeight: 220)
+                .frame(maxWidth: 500)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Transaction volume by category")
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(.secondarySystemBackground))
-        )
+        .padding(.vertical, 8)
     }
 }

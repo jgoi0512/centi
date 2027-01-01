@@ -11,325 +11,232 @@ import SwiftData
 struct CategoryManagementView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.editMode) private var editMode
-    
-    // Sort by sortOrder so the list reflects the saved order
-    @Query(sort: \Category.sortOrder) private var categories: [Category]
-    
-    // Local state to handle reordering in the UI before saving to DB
-    @State private var localCategories: [Category] = []
-    
-    @State private var showingAddCategory = false
-    @State private var newCategoryName = ""
-    @State private var selectedIcon = "tag"
-    
-    // State for editing, resetting, and rearranging
+    @Query private var categories: [Category]
+
+    @State private var showingCategoryEditor = false
     @State private var categoryToEdit: Category?
+    @State private var categoryName = ""
+    @State private var categoryType: Transactions.TransactionType = .expense
+    @State private var selectedIcon = "tag"
     @State private var showingResetAlert = false
-    @State private var isRearranging = false
-    
+    @State private var showingChangeError = false
+    @State private var showingEditorError = false
+
     private let availableIcons = [
         "tag", "cart", "car", "house", "gamecontroller",
         "heart", "airplane", "book", "scissors", "bag", "fork.knife"
     ]
-    
+
     var body: some View {
+        let activeCategories = Category.ordered(categories.filter { $0.archivedAt == nil })
+
         NavigationStack {
             List {
-                Section("Categories") {
-                    ForEach(localCategories) { category in
-                        HStack {
-                            Image(systemName: category.icon)
-                                .foregroundColor(.primary)
-                                .frame(width: 30)
-                            
-                            Text(category.name)
-                            
-                            Spacer()
-                            
-                            if category.isDefault {
-                                Text("Default")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                        // Disable context menu while rearranging to prevent conflicts
-                        .contextMenu(isRearranging ? nil : ContextMenu {
-                            Button {
-                                prepareForEdit(category)
-                            } label: {
-                                Label("Edit", systemImage: "pencil")
-                            }
-                            
-                            Button {
-                                startRearranging()
-                            } label: {
-                                Label("Rearrange", systemImage: "arrow.up.arrow.down")
-                            }
-                        })
+                Section {
+                    ForEach(activeCategories) { category in
+                        categoryRow(category)
                     }
-                    .onDelete(perform: deleteCategories)
-                    .onMove(perform: moveCategories)
-                    
-                    if !isRearranging {
-                        Button(action: {
-                            prepareForAdd()
-                        }) {
-                            HStack {
-                                Image(systemName: "plus.circle.fill")
-                                    .foregroundColor(.green)
-                                Text("Add Category")
-                                    .foregroundColor(.primary)
-                            }
-                        }
-                        .transition(.opacity)
+                    .onMove { source, destination in
+                        moveCategories(activeCategories, from: source, to: destination)
+                    }
+                } footer: {
+                    if activeCategories.count > 1 {
+                        Text("Touch and hold a category, then drag it to change its order.")
                     }
                 }
-                
-                if !isRearranging {
-                    Section {
-                        Button(role: .destructive) {
-                            showingResetAlert = true
-                        } label: {
-                            HStack {
-                                Spacer()
-                                Text("Reset Categories")
-                                Spacer()
-                            }
-                        }
+
+                Section {
+                    Button {
+                        openEditor()
+                    } label: {
+                        Label("Add Category", systemImage: "plus.circle.fill")
                     }
-                    .transition(.opacity)
+                }
+
+                Section {
+                    Button("Reset Categories", role: .destructive) {
+                        showingResetAlert = true
+                    }
                 }
             }
-            .navigationTitle(isRearranging ? "Rearrange Categories" : "Categories")
-            .navigationBarTitleDisplayMode(.large)
-            .environment(\.editMode, .constant(isRearranging ? .active : .inactive))
-            .animation(.default, value: isRearranging)
+            .navigationTitle("Categories")
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    if isRearranging {
-                        Button("Save Order") {
-                            saveOrder()
-                        }
-                        .fontWeight(.bold)
-                        .transition(.opacity)
-                    } else {
-                        Button("Done") {
-                            dismiss()
-                        }
-                        .fontWeight(.semibold)
-                        .transition(.opacity)
-                    }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showingAddCategory) {
-                categorySheet
+            .sheet(isPresented: $showingCategoryEditor) {
+                categoryEditor
             }
             .alert("Reset Categories", isPresented: $showingResetAlert) {
                 Button("Cancel", role: .cancel) { }
-                Button("Reset", role: .destructive) {
-                    resetCategories()
-                }
+                Button("Reset", role: .destructive, action: resetCategories)
             } message: {
-                Text("Are you sure you want to reset the categories? This will delete all current categories and restore the defaults.")
+                Text("This restores the original category list and order. Existing transactions keep their category names.")
             }
-            .onAppear {
-                syncLocalCategories()
-                createDefaultCategoriesIfNeeded()
-            }
-            .onChange(of: categories) { _, newValue in
-                if !isRearranging {
-                    localCategories = newValue
-                }
+            .alert("Couldn’t Update Categories", isPresented: $showingChangeError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text("Try again.")
             }
         }
     }
-    
-    private var categorySheet: some View {
+
+    private func categoryRow(_ category: Category) -> some View {
+        HStack {
+            Label(category.name, systemImage: category.icon)
+            Spacer()
+            Text(category.type.rawValue)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .contentShape(Rectangle())
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                archive(category)
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+
+            Button {
+                openEditor(category)
+            } label: {
+                Label("Edit", systemImage: "pencil")
+            }
+            .tint(.blue)
+            .help("Edit")
+        }
+    }
+
+    private var categoryEditor: some View {
         NavigationStack {
             Form {
-                Section("Category Details") {
-                    TextField("Category Name", text: $newCategoryName)
-                    
+                Section {
+                    TextField("Category Name", text: $categoryName)
+                    Picker("Type", selection: $categoryType) {
+                        Text("Expense").tag(Transactions.TransactionType.expense)
+                        Text("Income").tag(Transactions.TransactionType.income)
+                        Text("Transfer").tag(Transactions.TransactionType.transfer)
+                    }
                     Picker("Icon", selection: $selectedIcon) {
-                        ForEach(availableIcons, id: \.self) { icon in
-                            HStack {
-                                Image(systemName: icon)
-                                Text(icon.capitalized)
-                            }
-                            .tag(icon)
+                        ForEach(editorIcons, id: \.self) { icon in
+                            Label(icon.capitalized, systemImage: icon)
+                                .tag(icon)
                         }
                     }
-                    .pickerStyle(MenuPickerStyle())
-                    
-                }
-                
-                Section {
-                    HStack {
-                        Image(systemName: selectedIcon)
-                            .foregroundColor(.primary)
-                            .frame(width: 30)
-                        Text("Preview: \(newCategoryName)")
-                            .foregroundColor(newCategoryName.isEmpty ? .secondary : .primary)
+                } header: {
+                    Text("Category Details")
+                } footer: {
+                    if nameIsInUse {
+                        Text("That category name is already in use.")
                     }
+                }
+
+                Section {
+                    Label(categoryName.isEmpty ? "Preview" : categoryName, systemImage: selectedIcon)
                 }
             }
             .navigationTitle(categoryToEdit == nil ? "Add Category" : "Edit Category")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
-                        showingAddCategory = false
-                    }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { showingCategoryEditor = false }
                 }
-                
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button(categoryToEdit == nil ? "Add" : "Save") {
-                        saveCategory()
-                    }
-                    .disabled(newCategoryName.isEmpty)
-                    .fontWeight(.semibold)
+
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(categoryToEdit == nil ? "Add" : "Save", action: saveCategory)
+                        .disabled(trimmedName.isEmpty || nameIsInUse)
                 }
             }
-        }
-        .presentationDetents([.medium])
-    }
-    
-    // MARK: - Rearrange Logic
-    
-    private func startRearranging() {
-        withAnimation {
-            isRearranging = true
-        }
-    }
-    
-    private func moveCategories(from source: IndexSet, to destination: Int) {
-        localCategories.move(fromOffsets: source, toOffset: destination)
-    }
-    
-    private func saveOrder() {
-        // Update the sortOrder for each category based on the new list order
-        for (index, category) in localCategories.enumerated() {
-            category.sortOrder = index
-        }
-        
-        do {
-            try modelContext.save()
-            withAnimation {
-                isRearranging = false
+            .alert("Couldn’t Save Category", isPresented: $showingEditorError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text("Try again.")
             }
-        } catch {
-            print("Error saving order: \(error)")
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var trimmedName: String {
+        categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var nameIsInUse: Bool {
+        guard trimmedName != categoryToEdit?.name else { return false }
+        return categories.contains {
+            $0.archivedAt == nil && $0.id != categoryToEdit?.id &&
+            $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame
         }
     }
-    
-    // MARK: - CRUD Logic
-    
-    private func syncLocalCategories() {
-        localCategories = categories
+
+    private var editorIcons: [String] {
+        availableIcons.contains(selectedIcon) ? availableIcons : [selectedIcon] + availableIcons
     }
-    
-    private func prepareForAdd() {
-        categoryToEdit = nil
-        newCategoryName = ""
-        selectedIcon = "tag"
-        showingAddCategory = true
-    }
-    
-    private func prepareForEdit(_ category: Category) {
+
+    private func openEditor(_ category: Category? = nil) {
         categoryToEdit = category
-        newCategoryName = category.name
-        selectedIcon = category.icon
-        showingAddCategory = true
+        categoryName = category?.name ?? ""
+        categoryType = category?.type ?? .expense
+        selectedIcon = category?.icon ?? "tag"
+        showingCategoryEditor = true
     }
-    
+
     private func saveCategory() {
-        if let category = categoryToEdit {
-            // Update existing category
-            category.name = newCategoryName
-            category.icon = selectedIcon
-        } else {
-            // Create new category
-            // Place it at the end of the list
-            let nextSortOrder = (categories.last?.sortOrder ?? 0) + 1
-            
-            let category = Category(
-                name: newCategoryName,
-                icon: selectedIcon,
-                color: "appBlue", // Default color
-                isDefault: false,
-                sortOrder: nextSortOrder
-            )
-            modelContext.insert(category)
-        }
-        
+        let name = trimmedName
+        guard !name.isEmpty, !nameIsInUse else { return }
+
         do {
+            let archivedMatch = categories.first {
+                $0.archivedAt != nil && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
+            }
+            if let category = categoryToEdit ?? archivedMatch {
+                try category.rename(to: name, in: modelContext)
+                category.icon = selectedIcon
+                category.type = categoryType
+                category.archivedAt = nil
+            } else {
+                modelContext.insert(Category(name: name, icon: selectedIcon, type: categoryType))
+            }
             try modelContext.save()
-            showingAddCategory = false
-            categoryToEdit = nil
+            showingCategoryEditor = false
         } catch {
-            print("Error saving category: \(error)")
+            modelContext.rollback()
+            showingEditorError = true
         }
     }
-    
-    private func deleteCategories(offsets: IndexSet) {
-        for index in offsets {
-            let categoryToDelete = localCategories[index]
-            modelContext.delete(categoryToDelete)
-        }
-        
-        localCategories.remove(atOffsets: offsets)
-        
-        do {
-            try modelContext.save()
-        } catch {
-            print("Error deleting categories: \(error)")
+
+    private func archive(_ category: Category) {
+        updateCatalog {
+            category.archivedAt = Date()
+            category.manualSortOrder = nil
         }
     }
-    
-    private func createDefaultCategoriesIfNeeded() {
-        guard categories.isEmpty else { return }
-        insertDefaults()
+
+    private func moveCategories(_ categories: [Category], from source: IndexSet, to destination: Int) {
+        var reordered = categories
+        reordered.move(fromOffsets: source, toOffset: destination)
+        guard reordered.map(\.id) != categories.map(\.id) else { return }
+
+        updateCatalog {
+            for (index, category) in reordered.enumerated() {
+                category.manualSortOrder = index
+            }
+        }
     }
-    
+
     private func resetCategories() {
-        // Delete all categories
-        do {
-            try modelContext.delete(model: Category.self)
-            // Save deletion before inserting defaults to ensure clean slate
-            try modelContext.save()
-            
-            insertDefaults()
-        } catch {
-            print("Error resetting categories: \(error)")
+        updateCatalog {
+            Category.restoreDefaults(in: modelContext, categories: categories)
         }
     }
-    
-    private func insertDefaults() {
-        let defaultCategories = [
-            Category(name: "Food & Dining", icon: "fork.knife", color: "appOrange", isDefault: true),
-            Category(name: "Shopping", icon: "bag", color: "appPurple", isDefault: true),
-            Category(name: "Transportation", icon: "car", color: "appBlue", isDefault: true),
-            Category(name: "Bills & Utilities", icon: "house", color: "appRed", isDefault: true),
-            Category(name: "Entertainment", icon: "gamecontroller", color: "appGreen", isDefault: true),
-            Category(name: "Health & Fitness", icon: "heart", color: "appPink", isDefault: true),
-            Category(name: "Travel", icon: "airplane", color: "appIndigo", isDefault: true),
-            Category(name: "Education", icon: "book", color: "appYellow", isDefault: true),
-            Category(name: "Personal Care", icon: "scissors", color: "appTeal", isDefault: true),
-            Category(name: "Other", icon: "tag", color: "appGray", isDefault: true)
-        ]
-        
-        // Insert with incrementing sort order
-        for (index, category) in defaultCategories.enumerated() {
-            category.sortOrder = index
-            modelContext.insert(category)
-        }
-        
+
+    private func updateCatalog(_ change: () -> Void) {
+        change()
         do {
             try modelContext.save()
         } catch {
-            print("Error inserting default categories: \(error)")
+            modelContext.rollback()
+            showingChangeError = true
         }
     }
 }

@@ -11,7 +11,7 @@ import SwiftData
 struct TotalBalanceCard: View {
     let balance: Double
     let accounts: [Account]
-    @Binding var selectedAccounts: Set<String>
+    @Binding var selectedAccounts: Set<UUID>
     @StateObject private var currencyManager = CurrencyManager.shared
     @State private var showingAccountPicker = false
     
@@ -71,18 +71,18 @@ struct TotalBalanceCard: View {
     }
     
     private var accountFilterText: String {
-        if selectedAccounts.isEmpty {
+        let matchingAccounts = accounts.filter { selectedAccounts.contains($0.id) }
+        if matchingAccounts.isEmpty {
             return "All Accounts"
-        } else if selectedAccounts.count == 1 {
-            return selectedAccounts.first ?? "All Accounts"
+        } else if matchingAccounts.count == 1, let account = matchingAccounts.first {
+            return account.name
         } else {
-            return "\(selectedAccounts.count) Accounts"
+            return "\(matchingAccounts.count) Accounts"
         }
     }
 }
 
 #Preview {
-    @Previewable @State var selectedAccounts: Set<String> = []
     return TotalBalanceCard(
         balance: 0.1,
         accounts: [],

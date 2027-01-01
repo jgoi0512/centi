@@ -18,12 +18,17 @@ struct CategoryAddTransactionView: View {
     @FocusState private var isAmountFieldFocused: Bool
     @FocusState private var isNoteFieldFocused: Bool
     
-    @State private var selectedType: Transactions.TransactionType = .expense
+    @State private var selectedType: Transactions.TransactionType
     @State private var amount: String = ""
     @State private var selectedAccount: Account?
     @State private var toAccount: Account?
     @State private var note: String = ""
     @State private var date = Date()
+
+    init(category: Category) {
+        self.category = category
+        _selectedType = State(initialValue: category.type)
+    }
     
     var body: some View {
         NavigationStack {

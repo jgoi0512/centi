@@ -52,6 +52,13 @@ struct CentiApp: App {
                 fatalError("Failed to configure SwiftData container even without CloudKit: \(error)")
             }
         }
+
+        do {
+            try Category.prepareCatalog(in: container.mainContext)
+        } catch {
+            container.mainContext.rollback()
+            print("Error preparing categories: \(error)")
+        }
     }
     
     var body: some Scene {

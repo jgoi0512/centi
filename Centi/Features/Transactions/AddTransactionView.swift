@@ -12,7 +12,7 @@ struct AddTransactionView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
     @Query private var accounts: [Account]
-    @Query private var categories: [Category]
+    @Query(filter: #Predicate<Category> { $0.archivedAt == nil }) private var categories: [Category]
     @FocusState private var isAmountFieldFocused: Bool
     @FocusState private var isNoteFieldFocused: Bool
     
@@ -73,8 +73,8 @@ struct AddTransactionView: View {
                 
                 Section("Category") {
                     Picker("Category", selection: $category) {
-                        Text("Select Category").tag("")
-                        ForEach(categories, id: \.id) { cat in
+                        Text(categories.isEmpty ? "Uncategorized" : "Select Category").tag("")
+                        ForEach(Category.ordered(categories)) { cat in
                             Text(cat.name).tag(cat.name)
                         }
                     }
@@ -114,39 +114,9 @@ struct AddTransactionView: View {
                         isNoteFieldFocused = false
                         saveTransaction()
                     }
-                    .disabled(amount.isEmpty || selectedAccount == nil || category.isEmpty || (selectedType == .transfer && toAccount == nil))
+                    .disabled(amount.isEmpty || selectedAccount == nil || (category.isEmpty && !categories.isEmpty) || (selectedType == .transfer && toAccount == nil))
                 }
             }
-            .onAppear {
-                createDefaultCategoriesIfNeeded()
-            }
-        }
-    }
-    
-    private func createDefaultCategoriesIfNeeded() {
-        guard categories.isEmpty else { return }
-        
-        let defaultCategories = [
-            Category(name: "Food & Dining", icon: "fork.knife", color: "appOrange", isDefault: true),
-            Category(name: "Shopping", icon: "bag", color: "appPurple", isDefault: true),
-            Category(name: "Transportation", icon: "car", color: "appBlue", isDefault: true),
-            Category(name: "Bills & Utilities", icon: "house", color: "appRed", isDefault: true),
-            Category(name: "Entertainment", icon: "gamecontroller", color: "appGreen", isDefault: true),
-            Category(name: "Health & Fitness", icon: "heart", color: "appPink", isDefault: true),
-            Category(name: "Travel", icon: "airplane", color: "appIndigo", isDefault: true),
-            Category(name: "Education", icon: "book", color: "appYellow", isDefault: true),
-            Category(name: "Personal Care", icon: "scissors", color: "appTeal", isDefault: true),
-            Category(name: "Other", icon: "tag", color: "appGray", isDefault: true)
-        ]
-        
-        for category in defaultCategories {
-            modelContext.insert(category)
-        }
-        
-        do {
-            try modelContext.save()
-        } catch {
-            print("Error creating default categories: \(error)")
         }
     }
     
@@ -156,7 +126,7 @@ struct AddTransactionView: View {
         
         guard let amountDouble = Double(trimmedAmount),
               let account = selectedAccount,
-              !category.isEmpty else { return }
+              categories.isEmpty || categories.contains(where: { $0.name == category }) else { return }
         
         let transaction = Transactions(
             amount: amountDouble,

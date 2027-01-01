@@ -9,9 +9,9 @@ import SwiftUI
 import SwiftData
 
 struct CategoryDetailView: View {
-    let category: Category
+    let name: String
+    let category: Category?
     let transactions: [Transactions]
-    let dateRangeTitle: String
     
     @Environment(\.modelContext) private var modelContext
     @State private var showingAddTransaction = false
@@ -50,20 +50,22 @@ struct CategoryDetailView: View {
                 }
             }
         }
-        .navigationTitle(category.name)
+        .navigationTitle(name)
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button(action: {
-                    showingAddTransaction = true
-                }) {
-                    Image(systemName: "plus")
-                        .fontWeight(.semibold)
+            if category != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add Transaction", systemImage: "plus") {
+                        showingAddTransaction = true
+                    }
+                    .labelStyle(.iconOnly)
                 }
             }
         }
         .sheet(isPresented: $showingAddTransaction) {
-            CategoryAddTransactionView(category: category)
+            if let category {
+                CategoryAddTransactionView(category: category)
+            }
         }
         .sheet(item: $selectedTransaction) { transaction in
             TransactionDetailView(transaction: transaction)

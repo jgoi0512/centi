@@ -10,14 +10,14 @@ import SwiftUI
 struct AccountPickerView: View {
     @Environment(\.dismiss) private var dismiss
     let accounts: [Account]
-    @Binding var selectedAccounts: Set<String>
+    @Binding var selectedAccounts: Set<UUID>
     
-    @State private var tempSelectedAccounts: Set<String>
+    @State private var tempSelectedAccounts: Set<UUID>
     
-    init(accounts: [Account], selectedAccounts: Binding<Set<String>>) {
+    init(accounts: [Account], selectedAccounts: Binding<Set<UUID>>) {
         self.accounts = accounts
         self._selectedAccounts = selectedAccounts
-        self._tempSelectedAccounts = State(initialValue: selectedAccounts.wrappedValue)
+        self._tempSelectedAccounts = State(initialValue: selectedAccounts.wrappedValue.intersection(accounts.map(\.id)))
     }
     
     var body: some View {
@@ -27,7 +27,7 @@ struct AccountPickerView: View {
                     HStack {
                         Button(tempSelectedAccounts.isEmpty ? "Select All" : "Clear Selection") {
                             if tempSelectedAccounts.isEmpty {
-                                tempSelectedAccounts = Set(accounts.map { $0.name })
+                                tempSelectedAccounts = Set(accounts.map(\.id))
                             } else {
                                 tempSelectedAccounts.removeAll()
                             }
@@ -39,8 +39,8 @@ struct AccountPickerView: View {
                     
                     ForEach(accounts, id: \.id) { account in
                         HStack {
-                            Image(systemName: tempSelectedAccounts.contains(account.name) ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(tempSelectedAccounts.contains(account.name) ? .blue : .gray)
+                            Image(systemName: tempSelectedAccounts.contains(account.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(tempSelectedAccounts.contains(account.id) ? .blue : .gray)
                             
                             Image(systemName: account.icon)
                                 .foregroundColor(Color(account.color))
@@ -51,10 +51,10 @@ struct AccountPickerView: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             withAnimation(.easeInOut(duration: 0.1)) {
-                                if tempSelectedAccounts.contains(account.name) {
-                                    tempSelectedAccounts.remove(account.name)
+                                if tempSelectedAccounts.contains(account.id) {
+                                    tempSelectedAccounts.remove(account.id)
                                 } else {
-                                    tempSelectedAccounts.insert(account.name)
+                                    tempSelectedAccounts.insert(account.id)
                                 }
                             }
                         }

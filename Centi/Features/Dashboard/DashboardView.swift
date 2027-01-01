@@ -10,50 +10,49 @@ import SwiftData
 
 struct DashboardView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Query private var accounts: [Account]
     @Query(sort: \Transactions.date, order: .reverse, animation: .default) private var transactions: [Transactions]
+    @Query(filter: #Predicate<Category> { $0.archivedAt == nil }) private var categories: [Category]
     
     @State private var showingAddTransaction = false
     @State private var showingFilter = false
-    @State private var selectedAccounts: Set<String> = []
-    @State private var selectedCategories: Set<String> = []
+    @State private var selectedAccounts: Set<UUID> = []
+    @State private var selectedCategories: Set<UUID> = []
     @State private var selectedTypes: Set<Transactions.TransactionType> = []
     @State private var selectedTransaction: Transactions?
     @State private var transactionToDelete: Transactions?
     @State private var showingDeleteAlert = false
     
+    private var accountFilter: Set<UUID> {
+        selectedAccounts.intersection(accounts.map(\.id))
+    }
+
+    private var categoryFilter: Set<String> {
+        Set(categories.filter { selectedCategories.contains($0.id) }.map(\.name))
+    }
+
     private var totalBalance: Double {
-        if selectedAccounts.isEmpty {
-            return accounts.reduce(0) { $0 + $1.balance }
-        } else {
-            return accounts.filter { selectedAccounts.contains($0.name) }
-                          .reduce(0) { $0 + $1.balance }
-        }
+        let accountIDs = accountFilter
+        return accounts.filter { accountIDs.isEmpty || accountIDs.contains($0.id) }
+            .reduce(0) { $0 + $1.balance }
     }
     
     private var filteredTransactions: [Transactions] {
-        transactions.filter { transaction in
-            let accountMatch = selectedAccounts.isEmpty || selectedAccounts.contains(transaction.account?.name ?? "")
-            let categoryMatch = selectedCategories.isEmpty || selectedCategories.contains(transaction.category)
+        let accountIDs = accountFilter
+        let categoryNames = categoryFilter
+        return transactions.filter { transaction in
+            let accountMatch = accountIDs.isEmpty || transaction.involvesAccount(in: accountIDs)
+            let categoryMatch = categoryNames.isEmpty || categoryNames.contains(transaction.category)
             let typeMatch = selectedTypes.isEmpty || selectedTypes.contains(transaction.type)
             
             return accountMatch && categoryMatch && typeMatch
         }
     }
     
-    private var groupedTransactions: [Date: [Transactions]] {
-        let limitedTransactions = Array(filteredTransactions.prefix(100))
-        return Dictionary(grouping: limitedTransactions) { transaction in
-            Calendar.current.startOfDay(for: transaction.date)
-        }
-    }
-    
     private var hasActiveFilters: Bool {
-        !selectedCategories.isEmpty || !selectedTypes.isEmpty
-    }
-    
-    private var sortedDates: [Date] {
-        groupedTransactions.keys.sorted(by: >)
+        !categoryFilter.isEmpty || !selectedTypes.isEmpty
     }
     
     private func dateLabel(for date: Date) -> String {
@@ -71,74 +70,19 @@ struct DashboardView: View {
     
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                // Total Balance Card - Fixed at top
-                TotalBalanceCard(
-                    balance: totalBalance,
-                    accounts: accounts,
-                    selectedAccounts: $selectedAccounts
-                )
-                .padding(.horizontal)
-                .padding(.bottom, 10)
-                .background(Color(.systemBackground))
-                
-                if transactions.isEmpty {
-                    Spacer()
-                    EmptyTransactionView()
-                        .padding(.horizontal)
-                    Spacer()
+            GeometryReader { geometry in
+                if horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize {
+                    HStack(alignment: .top, spacing: 0) {
+                        ScrollView {
+                            balanceCard
+                                .padding()
+                        }
+                        .frame(width: min(geometry.size.width * 0.4, 320))
+
+                        transactionList(showBalance: false)
+                    }
                 } else {
-                    // Fixed Header
-                    HStack {
-                        Text("Recent Transactions")
-                            .font(.title2)
-                            .fontWeight(.bold)
-                        
-                        Spacer()
-                        
-                        Button(action: {
-                            showingFilter = true
-                        }) {
-                            Image(systemName: hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                                .foregroundColor(hasActiveFilters ? .blue : .gray)
-                                .font(.title2)
-                        }
-                    }
-                    .padding(.horizontal)
-                    .padding(.bottom, 5)
-                    .background(Color(.systemBackground))
-                    
-                    // Scrollable List
-                    List {
-                        ForEach(sortedDates, id: \.self) { date in
-                            Section {
-                                ForEach(groupedTransactions[date] ?? []) { transaction in
-                                    TransactionRow(transaction: transaction)
-                                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                                        .contentShape(Rectangle())
-                                        .onTapGesture {
-                                            selectedTransaction = transaction
-                                        }
-                                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                            Button {
-                                                transactionToDelete = transaction
-                                                showingDeleteAlert = true
-                                            } label: {
-                                                Image(systemName: "trash")
-                                            }
-                                            .tint(.red)
-                                        }
-                                }
-                            } header: {
-                                Text(dateLabel(for: date))
-                                    .font(.subheadline)
-                                    .fontWeight(.semibold)
-                                    .foregroundColor(.secondary)
-                                    .textCase(nil)
-                            }
-                        }
-                    }
-                    .listStyle(.inset)
+                    transactionList(showBalance: true)
                 }
             }
             .navigationTitle("Dashboard")
@@ -181,6 +125,82 @@ struct DashboardView: View {
         }
     }
     
+    private var balanceCard: some View {
+        TotalBalanceCard(
+            balance: totalBalance,
+            accounts: accounts,
+            selectedAccounts: $selectedAccounts
+        )
+    }
+
+    private func transactionList(showBalance: Bool) -> some View {
+        let recent = filteredTransactions.prefix(100)
+        let groups = Dictionary(grouping: recent) { Calendar.current.startOfDay(for: $0.date) }
+
+        return List {
+            if showBalance {
+                balanceCard
+                    .listRowSeparator(.hidden)
+            }
+
+            if transactions.isEmpty {
+                EmptyTransactionView()
+                    .frame(maxWidth: .infinity)
+                    .listRowSeparator(.hidden)
+            } else {
+                HStack {
+                    Text("Recent Transactions")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button {
+                        showingFilter = true
+                    } label: {
+                        Label("Filter Transactions", systemImage: hasActiveFilters
+                              ? "line.3.horizontal.decrease.circle.fill"
+                              : "line.3.horizontal.decrease.circle")
+                            .labelStyle(.iconOnly)
+                            .font(.title2)
+                    }
+                    .buttonStyle(.borderless)
+                    .tint(hasActiveFilters ? .blue : .secondary)
+                }
+                .listRowSeparator(.hidden)
+
+                if recent.isEmpty {
+                    ContentUnavailableView("No Matching Transactions", systemImage: "line.3.horizontal.decrease.circle")
+                        .listRowSeparator(.hidden)
+                }
+
+                ForEach(groups.keys.sorted(by: >), id: \.self) { date in
+                    Section {
+                        ForEach(groups[date, default: []]) { transaction in
+                            TransactionRow(transaction: transaction)
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    selectedTransaction = transaction
+                                }
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        transactionToDelete = transaction
+                                        showingDeleteAlert = true
+                                    } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
+                        }
+                    } header: {
+                        Text(dateLabel(for: date))
+                            .font(.subheadline.weight(.semibold))
+                            .textCase(nil)
+                    }
+                }
+            }
+        }
+        .listStyle(.inset)
+    }
+
     private func deleteTransaction(_ transaction: Transactions) {
         withAnimation(.easeInOut(duration: 0.3)) {
             // Update account balances before deleting the transaction

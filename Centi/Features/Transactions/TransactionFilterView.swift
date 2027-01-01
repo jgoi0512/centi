@@ -10,15 +10,15 @@ import SwiftData
 
 struct TransactionFilterView: View {
     @Environment(\.dismiss) private var dismiss
-    @Query private var categories: [Category]
+    @Query(filter: #Predicate<Category> { $0.archivedAt == nil }) private var categories: [Category]
     
-    @Binding var selectedCategories: Set<String>
+    @Binding var selectedCategories: Set<UUID>
     @Binding var selectedTypes: Set<Transactions.TransactionType>
     
-    @State private var tempSelectedCategories: Set<String>
+    @State private var tempSelectedCategories: Set<UUID>
     @State private var tempSelectedTypes: Set<Transactions.TransactionType>
     
-    init(selectedCategories: Binding<Set<String>>, selectedTypes: Binding<Set<Transactions.TransactionType>>) {
+    init(selectedCategories: Binding<Set<UUID>>, selectedTypes: Binding<Set<Transactions.TransactionType>>) {
         self._selectedCategories = selectedCategories
         self._selectedTypes = selectedTypes
         
@@ -52,11 +52,11 @@ struct TransactionFilterView: View {
                 
                 Section("Categories") {
                     HStack {
-                        Button(tempSelectedCategories.count == categories.count ? "Deselect All" : "Select All") {
-                            if tempSelectedCategories.count == categories.count {
+                        Button(allCategoriesSelected ? "Deselect All" : "Select All") {
+                            if allCategoriesSelected {
                                 tempSelectedCategories.removeAll()
                             } else {
-                                tempSelectedCategories = Set(categories.map { $0.name })
+                                tempSelectedCategories = Set(categories.map(\.id))
                             }
                         }
                         .font(.caption)
@@ -64,10 +64,10 @@ struct TransactionFilterView: View {
                         Spacer()
                     }
                     
-                    ForEach(categories, id: \.id) { category in
+                    ForEach(Category.ordered(categories)) { category in
                         HStack {
-                            Image(systemName: tempSelectedCategories.contains(category.name) ? "checkmark.circle.fill" : "circle")
-                                .foregroundColor(tempSelectedCategories.contains(category.name) ? .blue : .gray)
+                            Image(systemName: tempSelectedCategories.contains(category.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundColor(tempSelectedCategories.contains(category.id) ? .blue : .gray)
                             
                             Image(systemName: category.icon)
                                 .foregroundColor(.primary)
@@ -78,10 +78,10 @@ struct TransactionFilterView: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             withAnimation(.easeInOut(duration: 0.1)) {
-                                if tempSelectedCategories.contains(category.name) {
-                                    tempSelectedCategories.remove(category.name)
+                                if tempSelectedCategories.contains(category.id) {
+                                    tempSelectedCategories.remove(category.id)
                                 } else {
-                                    tempSelectedCategories.insert(category.name)
+                                    tempSelectedCategories.insert(category.id)
                                 }
                             }
                         }
@@ -107,5 +107,9 @@ struct TransactionFilterView: View {
                 }
             }
         }
+    }
+
+    private var allCategoriesSelected: Bool {
+        Set(categories.map(\.id)).isSubset(of: tempSelectedCategories)
     }
 }

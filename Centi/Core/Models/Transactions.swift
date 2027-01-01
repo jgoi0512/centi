@@ -20,6 +20,12 @@ final class Transactions {
     
     var account: Account?
     var toAccount: Account?
+
+    func involvesAccount(in accountIDs: Set<UUID>) -> Bool {
+        if let account, accountIDs.contains(account.id) { return true }
+        guard type == .transfer, let toAccount else { return false }
+        return accountIDs.contains(toAccount.id)
+    }
     
     init(amount: Double, type: TransactionType, category: String, note: String? = nil, date: Date = Date(), account: Account? = nil, toAccount: Account? = nil) {
         self.amount = amount

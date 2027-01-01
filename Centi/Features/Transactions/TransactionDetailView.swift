@@ -12,7 +12,7 @@ struct TransactionDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @Query private var accounts: [Account]
-    @Query private var categories: [Category]
+    @Query(filter: #Predicate<Category> { $0.archivedAt == nil }) private var categories: [Category]
     
     let transaction: Transactions
     
@@ -56,7 +56,10 @@ struct TransactionDetailView: View {
                     .pickerStyle(.menu)
                     
                     Picker("Category", selection: $category) {
-                        ForEach(categories, id: \.id) { cat in
+                        if !categories.contains(where: { $0.name == category }) {
+                            Text(category.isEmpty ? "Uncategorized" : category).tag(category)
+                        }
+                        ForEach(Category.ordered(categories)) { cat in
                             Text(cat.name).tag(cat.name)
                         }
                     }
