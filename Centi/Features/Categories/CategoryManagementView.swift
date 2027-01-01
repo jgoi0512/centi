@@ -14,22 +14,13 @@ struct CategoryManagementView: View {
     @Query private var categories: [Category]
 
     @State private var editor: EditorPresentation?
-    @State private var categoryName = ""
-    @State private var categoryType: Transactions.TransactionType = .expense
-    @State private var selectedIcon = "tag"
     @State private var showingResetAlert = false
     @State private var showingChangeError = false
-    @State private var showingEditorError = false
 
     private struct EditorPresentation: Identifiable {
         let id = UUID()
         let category: Category?
     }
-
-    private let availableIcons = [
-        "tag", "cart", "car", "house", "gamecontroller",
-        "heart", "airplane", "book", "scissors", "bag", "fork.knife"
-    ]
 
     var body: some View {
         let activeCategories = Category.ordered(categories.filter { $0.archivedAt == nil })
@@ -70,7 +61,9 @@ struct CategoryManagementView: View {
                 }
             }
             .sheet(item: $editor) { presentation in
-                categoryEditor(for: presentation.category)
+                CategoryEditor(category: presentation.category) { name, type, icon in
+                    try saveCategory(name: name, type: type, icon: icon, editing: presentation.category)
+                }
             }
             .alert("Reset Categories", isPresented: $showingResetAlert) {
                 Button("Cancel", role: .cancel) { }
@@ -112,100 +105,32 @@ struct CategoryManagementView: View {
         }
     }
 
-    private func categoryEditor(for category: Category?) -> some View {
-        let nameInUse = nameIsInUse(excluding: category)
-        return NavigationStack {
-            Form {
-                Section {
-                    TextField("Category Name", text: $categoryName)
-                    Picker("Type", selection: $categoryType) {
-                        Text("Expense").tag(Transactions.TransactionType.expense)
-                        Text("Income").tag(Transactions.TransactionType.income)
-                        Text("Transfer").tag(Transactions.TransactionType.transfer)
-                    }
-                    Picker("Icon", selection: $selectedIcon) {
-                        ForEach(editorIcons, id: \.self) { icon in
-                            Label(icon.capitalized, systemImage: icon)
-                                .tag(icon)
-                        }
-                    }
-                } header: {
-                    Text("Category Details")
-                } footer: {
-                    if nameInUse {
-                        Text("That category name is already in use.")
-                    }
-                }
-
-                Section {
-                    Label(categoryName.isEmpty ? "Preview" : categoryName, systemImage: selectedIcon)
-                }
-            }
-            .navigationTitle(category == nil ? "Add Category" : "Edit Category")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { editor = nil }
-                }
-
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(category == nil ? "Add" : "Save") { saveCategory(editing: category) }
-                        .disabled(trimmedName.isEmpty || nameInUse)
-                }
-            }
-            .alert("Couldn’t Save Category", isPresented: $showingEditorError) {
-                Button("OK", role: .cancel) { }
-            } message: {
-                Text("Try again.")
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private var trimmedName: String {
-        categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func nameIsInUse(excluding category: Category?) -> Bool {
-        guard trimmedName != category?.name else { return false }
-        return categories.contains {
-            $0.archivedAt == nil && $0.id != category?.id &&
-            $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame
-        }
-    }
-
-    private var editorIcons: [String] {
-        availableIcons.contains(selectedIcon) ? availableIcons : [selectedIcon] + availableIcons
-    }
-
     private func openEditor(_ category: Category? = nil) {
-        categoryName = category?.name ?? ""
-        categoryType = category?.type ?? .expense
-        selectedIcon = category?.icon ?? "tag"
         editor = EditorPresentation(category: category)
     }
 
-    private func saveCategory(editing categoryToEdit: Category?) {
-        let name = trimmedName
-        guard !name.isEmpty, !nameIsInUse(excluding: categoryToEdit) else { return }
-
+    private func saveCategory(
+        name: String,
+        type: Transactions.TransactionType,
+        icon: String,
+        editing categoryToEdit: Category?
+    ) throws {
         do {
             let archivedMatch = categories.first {
                 $0.archivedAt != nil && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame
             }
             if let category = categoryToEdit ?? archivedMatch {
                 try category.rename(to: name, in: modelContext)
-                category.icon = selectedIcon
-                category.type = categoryType
+                category.icon = icon
+                category.type = type
                 category.archivedAt = nil
             } else {
-                modelContext.insert(Category(name: name, icon: selectedIcon, type: categoryType))
+                modelContext.insert(Category(name: name, icon: icon, type: type))
             }
             try modelContext.save()
-            editor = nil
         } catch {
             modelContext.rollback()
-            showingEditorError = true
+            throw error
         }
     }
 
@@ -241,6 +166,106 @@ struct CategoryManagementView: View {
         } catch {
             modelContext.rollback()
             showingChangeError = true
+        }
+    }
+}
+
+private struct CategoryEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Query(filter: #Predicate<Category> { $0.archivedAt == nil }) private var activeCategories: [Category]
+
+    let category: Category?
+    let save: (String, Transactions.TransactionType, String) throws -> Void
+
+    @State private var name: String
+    @State private var type: Transactions.TransactionType
+    @State private var selectedIcon: String
+    @State private var showingSaveError = false
+
+    private let availableIcons = [
+        "tag", "cart", "car", "house", "gamecontroller",
+        "heart", "airplane", "book", "scissors", "bag", "fork.knife"
+    ]
+
+    init(category: Category?, save: @escaping (String, Transactions.TransactionType, String) throws -> Void) {
+        self.category = category
+        self.save = save
+        _name = State(initialValue: category?.name ?? "")
+        _type = State(initialValue: category?.type ?? .expense)
+        _selectedIcon = State(initialValue: category?.icon ?? "tag")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Category Name", text: $name)
+                    Picker("Type", selection: $type) {
+                        Text("Expense").tag(Transactions.TransactionType.expense)
+                        Text("Income").tag(Transactions.TransactionType.income)
+                        Text("Transfer").tag(Transactions.TransactionType.transfer)
+                    }
+                    Picker("Icon", selection: $selectedIcon) {
+                        ForEach(editorIcons, id: \.self) { icon in
+                            Label(icon.capitalized, systemImage: icon)
+                                .tag(icon)
+                        }
+                    }
+                } header: {
+                    Text("Category Details")
+                } footer: {
+                    if nameIsInUse {
+                        Text("That category name is already in use.")
+                    }
+                }
+
+                Section {
+                    Label(name.isEmpty ? "Preview" : name, systemImage: selectedIcon)
+                }
+            }
+            .navigationTitle(category == nil ? "Add Category" : "Edit Category")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(category == nil ? "Add" : "Save", action: saveDraft)
+                        .disabled(trimmedName.isEmpty || nameIsInUse)
+                }
+            }
+            .alert("Couldn’t Save Category", isPresented: $showingSaveError) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text("Try again.")
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var nameIsInUse: Bool {
+        guard trimmedName != category?.name else { return false }
+        return activeCategories.contains {
+            $0.id != category?.id && $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame
+        }
+    }
+
+    private var editorIcons: [String] {
+        availableIcons.contains(selectedIcon) ? availableIcons : [selectedIcon] + availableIcons
+    }
+
+    private func saveDraft() {
+        guard !trimmedName.isEmpty, !nameIsInUse else { return }
+        do {
+            try save(trimmedName, type, selectedIcon)
+            dismiss()
+        } catch {
+            showingSaveError = true
         }
     }
 }

@@ -178,7 +178,7 @@ struct CategoriesView: View {
                     .contentTransition(.numericText(value: data.netAmount))
                     .animation(.easeInOut, value: data.netAmount)
 
-                Text("\(data.transactions.count) transactions")
+                Text(data.transactions.count == 1 ? "1 transaction" : "\(data.transactions.count) transactions")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
