@@ -13,14 +13,18 @@ struct CategoryManagementView: View {
     @Environment(\.modelContext) private var modelContext
     @Query private var categories: [Category]
 
-    @State private var showingCategoryEditor = false
-    @State private var categoryToEdit: Category?
+    @State private var editor: EditorPresentation?
     @State private var categoryName = ""
     @State private var categoryType: Transactions.TransactionType = .expense
     @State private var selectedIcon = "tag"
     @State private var showingResetAlert = false
     @State private var showingChangeError = false
     @State private var showingEditorError = false
+
+    private struct EditorPresentation: Identifiable {
+        let id = UUID()
+        let category: Category?
+    }
 
     private let availableIcons = [
         "tag", "cart", "car", "house", "gamecontroller",
@@ -65,8 +69,8 @@ struct CategoryManagementView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showingCategoryEditor) {
-                categoryEditor
+            .sheet(item: $editor) { presentation in
+                categoryEditor(for: presentation.category)
             }
             .alert("Reset Categories", isPresented: $showingResetAlert) {
                 Button("Cancel", role: .cancel) { }
@@ -108,8 +112,9 @@ struct CategoryManagementView: View {
         }
     }
 
-    private var categoryEditor: some View {
-        NavigationStack {
+    private func categoryEditor(for category: Category?) -> some View {
+        let nameInUse = nameIsInUse(excluding: category)
+        return NavigationStack {
             Form {
                 Section {
                     TextField("Category Name", text: $categoryName)
@@ -127,7 +132,7 @@ struct CategoryManagementView: View {
                 } header: {
                     Text("Category Details")
                 } footer: {
-                    if nameIsInUse {
+                    if nameInUse {
                         Text("That category name is already in use.")
                     }
                 }
@@ -136,16 +141,16 @@ struct CategoryManagementView: View {
                     Label(categoryName.isEmpty ? "Preview" : categoryName, systemImage: selectedIcon)
                 }
             }
-            .navigationTitle(categoryToEdit == nil ? "Add Category" : "Edit Category")
+            .navigationTitle(category == nil ? "Add Category" : "Edit Category")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { showingCategoryEditor = false }
+                    Button("Cancel") { editor = nil }
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(categoryToEdit == nil ? "Add" : "Save", action: saveCategory)
-                        .disabled(trimmedName.isEmpty || nameIsInUse)
+                    Button(category == nil ? "Add" : "Save") { saveCategory(editing: category) }
+                        .disabled(trimmedName.isEmpty || nameInUse)
                 }
             }
             .alert("Couldn’t Save Category", isPresented: $showingEditorError) {
@@ -161,10 +166,10 @@ struct CategoryManagementView: View {
         categoryName.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var nameIsInUse: Bool {
-        guard trimmedName != categoryToEdit?.name else { return false }
+    private func nameIsInUse(excluding category: Category?) -> Bool {
+        guard trimmedName != category?.name else { return false }
         return categories.contains {
-            $0.archivedAt == nil && $0.id != categoryToEdit?.id &&
+            $0.archivedAt == nil && $0.id != category?.id &&
             $0.name.localizedCaseInsensitiveCompare(trimmedName) == .orderedSame
         }
     }
@@ -174,16 +179,15 @@ struct CategoryManagementView: View {
     }
 
     private func openEditor(_ category: Category? = nil) {
-        categoryToEdit = category
         categoryName = category?.name ?? ""
         categoryType = category?.type ?? .expense
         selectedIcon = category?.icon ?? "tag"
-        showingCategoryEditor = true
+        editor = EditorPresentation(category: category)
     }
 
-    private func saveCategory() {
+    private func saveCategory(editing categoryToEdit: Category?) {
         let name = trimmedName
-        guard !name.isEmpty, !nameIsInUse else { return }
+        guard !name.isEmpty, !nameIsInUse(excluding: categoryToEdit) else { return }
 
         do {
             let archivedMatch = categories.first {
@@ -198,7 +202,7 @@ struct CategoryManagementView: View {
                 modelContext.insert(Category(name: name, icon: selectedIcon, type: categoryType))
             }
             try modelContext.save()
-            showingCategoryEditor = false
+            editor = nil
         } catch {
             modelContext.rollback()
             showingEditorError = true
