@@ -6,14 +6,13 @@
 //
 
 import SwiftUI
-import SwiftData
 
 struct TotalBalanceCard: View {
     let balance: Double
     let accounts: [Account]
-    @Binding var selectedAccounts: Set<UUID>
+    let selectedAccounts: Set<UUID>
+    let selectAccounts: () -> Void
     @StateObject private var currencyManager = CurrencyManager.shared
-    @State private var showingAccountPicker = false
     
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -27,9 +26,7 @@ struct TotalBalanceCard: View {
                 .contentTransition(.numericText(value: balance))
                 .animation(.easeInOut(duration: 0.8), value: balance)
             
-            Button(action: {
-                showingAccountPicker = true
-            }) {
+            Button(action: selectAccounts) {
                 HStack {
                     Image(systemName: "chevron.down")
                         .font(.caption)
@@ -62,12 +59,6 @@ struct TotalBalanceCard: View {
                 )
         )
         .shadow(color: .black.opacity(0.05), radius: 10, x: 0, y: 5)
-        .sheet(isPresented: $showingAccountPicker) {
-            AccountPickerView(
-                accounts: accounts,
-                selectedAccounts: $selectedAccounts
-            )
-        }
     }
     
     private var accountFilterText: String {
@@ -86,6 +77,6 @@ struct TotalBalanceCard: View {
     return TotalBalanceCard(
         balance: 0.1,
         accounts: [],
-        selectedAccounts: .constant([])
-    )
+        selectedAccounts: []
+    ) { }
 }

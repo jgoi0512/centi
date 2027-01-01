@@ -17,6 +17,7 @@ struct DashboardView: View {
     @Query(filter: #Predicate<Category> { $0.archivedAt == nil }) private var categories: [Category]
     
     @State private var showingAddTransaction = false
+    @State private var showingAccountPicker = false
     @State private var showingFilter = false
     @State private var selectedAccounts: Set<UUID> = []
     @State private var selectedCategories: Set<UUID> = []
@@ -71,18 +72,17 @@ struct DashboardView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { geometry in
-                if horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize {
-                    HStack(alignment: .top, spacing: 0) {
+                let showsSidebar = horizontalSizeClass == .regular && !dynamicTypeSize.isAccessibilitySize
+                HStack(alignment: .top, spacing: 0) {
+                    if showsSidebar {
                         ScrollView {
                             balanceCard
                                 .padding()
                         }
                         .frame(width: min(geometry.size.width * 0.4, 320))
-
-                        transactionList(showBalance: false)
                     }
-                } else {
-                    transactionList(showBalance: true)
+
+                    transactionList(showBalance: !showsSidebar)
                 }
             }
             .navigationTitle("Dashboard")
@@ -99,6 +99,9 @@ struct DashboardView: View {
             }
             .sheet(isPresented: $showingAddTransaction) {
                 AddTransactionView()
+            }
+            .sheet(isPresented: $showingAccountPicker) {
+                AccountPickerView(accounts: accounts, selectedAccounts: $selectedAccounts)
             }
             .sheet(isPresented: $showingFilter) {
                 TransactionFilterView(
@@ -129,8 +132,10 @@ struct DashboardView: View {
         TotalBalanceCard(
             balance: totalBalance,
             accounts: accounts,
-            selectedAccounts: $selectedAccounts
-        )
+            selectedAccounts: selectedAccounts
+        ) {
+            showingAccountPicker = true
+        }
     }
 
     private func transactionList(showBalance: Bool) -> some View {
