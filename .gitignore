@@ -1,0 +1,26 @@
+# Local coding assistant files
+.agents/
+.ai/
+.codex/
+.claude/
+.cursor/
+.gemini/
+.continue/
+.clinerules
+.roo/
+.windsurf/
+.github/copilot-instructions.md
+.github/instructions/
+.github/prompts/
+.github/agents/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.cursorrules
+.windsurfrules
+.aider*
+
+# Local Xcode and macOS files
+xcuserdata/
+DerivedData/
+.DS_Store

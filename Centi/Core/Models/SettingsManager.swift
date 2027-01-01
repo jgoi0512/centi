@@ -2,9 +2,6 @@
 //  SettingsManager.swift
 //  Centi
 //
-//  Created by Claude on 11/9/2025.
-//
-
 import SwiftUI
 import Foundation
 import CloudKit
