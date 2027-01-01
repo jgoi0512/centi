@@ -6,38 +6,27 @@
 //
 
 import SwiftUI
-import SwiftData
 
 struct ContentView: View {
-    @State private var selectedTab = 0
-     
-     var body: some View {
-         TabView(selection: $selectedTab) {
-                 DashboardView()
-                     .tabItem {
-                         Label("Dashboard", systemImage: "house.fill")
-                     }
-                     .tag(0)
-                 
-                 CategoriesView()
-                    .tabItem {
-                        Label("Categories", systemImage: "chart.pie.fill")
-                    }
-                    .tag(1)
-             
-                 AccountsView()
-                     .tabItem {
-                         Label("Accounts", systemImage: "creditcard.fill")
-                     }
-                     .tag(2)
-                 
-                 SettingsView()
-                     .tabItem {
-                         Label("Settings", systemImage: "gear")
-                     }
-                     .tag(3)
-             }
-     }
+    var body: some View {
+        TabView {
+            Tab("Dashboard", systemImage: "house.fill") {
+                DashboardView()
+            }
+
+            Tab("Categories", systemImage: "chart.pie.fill") {
+                CategoriesView()
+            }
+
+            Tab("Accounts", systemImage: "creditcard.fill") {
+                AccountsView()
+            }
+
+            Tab("Settings", systemImage: "gear") {
+                SettingsView()
+            }
+        }
+    }
 }
 
 #Preview {
